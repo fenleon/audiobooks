@@ -1,15 +1,17 @@
 # Audiobooks — Release
 
-Audiobooks is a standalone Gradle build at the workspace root (`audiobooks/`, module
-`:app`), consuming the Light SDK at `../light-sdk` as an included build.
+Audiobooks is a standalone Gradle build at the workspace root (`audiobooks/`,
+module `:tool`), consuming the Light SDK at `../light-sdk` as an included
+build (SDK pin: `sdkVersion=0.4.1` in `gradle.properties`).
 
-Release identity: package `com.lightphone.audiobooks`, label "Audiobooks".
+Release identity: package `com.fenleon.audiobooks`, label "Audiobooks".
 
-> **2026-08-09 — application ID migration.** The package was renamed from
-> `com.stan.libbylight` to `com.lightphone.audiobooks` as a deliberate breaking
-> change. Android treats it as a new application: previous installs must be
-> uninstalled and will **not** upgrade in place, and listening progress does
-> not carry over.
+> **Application ID migrations — each one is breaking.** The package was
+> renamed on 2026-08-09 from `com.stan.libbylight`, and on 2026-12-04 off
+> Light's reserved `lightphone` namespace to `com.fenleon.audiobooks`
+> (upstream #326). Android treats each new id as a new application: previous
+> installs must be uninstalled and will **not** upgrade in place, and
+> listening progress does not carry over.
 
 ## Signing
 
@@ -39,14 +41,14 @@ and never commit the keystore or its passwords.
 ## Build
 
 ```sh
-tools/build --dir audiobooks :app:assembleRelease
+tools/build --dir audiobooks :tool:assembleRelease
 ```
 
 Outputs:
 
 ```text
-audiobooks/app/build/outputs/apk/release/app-release.apk
-audiobooks/app/build/outputs/apk/debug/app-debug.apk
+audiobooks/tool/build/outputs/apk/release/app-release.apk
+audiobooks/tool/build/outputs/apk/debug/app-debug.apk
 ```
 
 Release note: the release variant recompiles more than debug and has OOM-killed
@@ -55,17 +57,17 @@ the emulator during the build if memory is tight.
 
 ## Versioning
 
-`versionCode` / `versionName` are declared in `app/lighttool.toml` (single-APK
-build since 0.7.0 — the old `server/build.gradle.kts` `defaultConfig` is gone;
-`:server` is now a merged library with no version of its own).
+`versionCode` / `versionName` are declared in `tool/lighttool.toml` (single-APK
+build since 0.7.0 — the old two-APK split is gone;
+everything ships in the single `:tool` module).
 Bump `versionCode` by 1 for every release so devices accept the upgrade.
 
 ## Verify
 
 ```sh
-apksigner verify --verbose --print-certs audiobooks/app/build/outputs/apk/release/app-release.apk
-aapt dump badging audiobooks/app/build/outputs/apk/release/app-release.apk | grep -E "package:|versionCode"
-shasum -a 256 audiobooks/app/build/outputs/apk/release/app-release.apk
+apksigner verify --verbose --print-certs audiobooks/tool/build/outputs/apk/release/app-release.apk
+aapt dump badging audiobooks/tool/build/outputs/apk/release/app-release.apk | grep -E "package:|versionCode"
+shasum -a 256 audiobooks/tool/build/outputs/apk/release/app-release.apk
 ```
 
 ## Install
@@ -74,7 +76,7 @@ An upgrade installation preserves Audiobooks's app-private listening progress (o
 possible with the same signing key):
 
 ```sh
-adb install -r audiobooks/app/build/outputs/apk/release/app-release.apk
+adb install -r audiobooks/tool/build/outputs/apk/release/app-release.apk
 ```
 
 A clean installation removes the package and its data — only run this after
@@ -82,14 +84,14 @@ explicitly accepting that progress is erased (also required when the previously
 installed APK used a different key):
 
 ```sh
-adb uninstall com.lightphone.audiobooks
-adb install audiobooks/app/build/outputs/apk/release/app-release.apk
+adb uninstall com.fenleon.audiobooks
+adb install audiobooks/tool/build/outputs/apk/release/app-release.apk
 ```
 
 On the emulator, grant the storage permission after a clean install:
 
 ```sh
-adb shell pm grant com.lightphone.audiobooks android.permission.READ_MEDIA_AUDIO
+adb shell pm grant com.fenleon.audiobooks android.permission.READ_MEDIA_AUDIO
 ```
 
 ## Tester installation

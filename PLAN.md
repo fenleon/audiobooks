@@ -131,9 +131,9 @@ now-playing) is validated by the user on-device.
   `tools/sdk-update` exists for future pulls; `tools/build --dir audiobooks
   :app:assembleDebug :server:assembleDebug` is green on the rebased SDK.
 - **Root cause of missing LP3 media integration** (volume rocker, now-playing
-  card, media controls): playback lives in the companion
-  (`com.lightphone.audiobooks.server`); LightOS keys media integration on the
-  **tool**. Confirmed on LP3 2026-08-17: no volume modal appears while
+  card, media controls): playback lived in the separate companion APK (retired
+  in the 2026-08-18 merge); LightOS keys media integration on the **tool**.
+  Confirmed on LP3 2026-08-17: no volume modal appears while
   audiobooks plays, whereas the radio tool (in-tool playback) responds to the
   rocker. Verified in code: `LightAudioUsage.Speech` vs `Music` is **not** the
   cause (both map to `USAGE_MEDIA`).

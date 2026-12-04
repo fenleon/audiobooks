@@ -1,8 +1,8 @@
-package com.lightphone.audiobooks
+package com.fenleon.audiobooks
 
-import com.lightphone.audiobooks.library.Audiobook
-import com.lightphone.audiobooks.library.AudiobookPart
-import com.lightphone.audiobooks.library.EmbeddedChapter
+import com.fenleon.audiobooks.library.Audiobook
+import com.fenleon.audiobooks.library.AudiobookPart
+import com.fenleon.audiobooks.library.EmbeddedChapter
 
 /** Formats a duration in milliseconds as m:ss or h:mm:ss. */
 fun formatTime(milliseconds: Long): String {

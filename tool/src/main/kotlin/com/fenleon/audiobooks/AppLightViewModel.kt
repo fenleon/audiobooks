@@ -1,7 +1,7 @@
-package com.lightphone.audiobooks
+package com.fenleon.audiobooks
 
 import androidx.lifecycle.viewModelScope
-import com.lightphone.audiobooks.library.Audiobook
+import com.fenleon.audiobooks.library.Audiobook
 import com.thelightphone.sdk.LightViewModel
 import com.thelightphone.sdk.SimpleLightScreen
 import kotlinx.coroutines.launch

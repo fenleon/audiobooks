@@ -1,4 +1,4 @@
-package com.lightphone.audiobooks.screens
+package com.fenleon.audiobooks.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -12,10 +12,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.audiobooks.AudiobookLibrary
-import com.lightphone.audiobooks.AppLightViewModel
-import com.lightphone.audiobooks.formatSpeed
-import com.lightphone.audiobooks.library.PlaybackSettingsStore
+import com.fenleon.audiobooks.AudiobookLibrary
+import com.fenleon.audiobooks.AppLightViewModel
+import com.fenleon.audiobooks.formatSpeed
+import com.fenleon.audiobooks.library.PlaybackSettingsStore
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen

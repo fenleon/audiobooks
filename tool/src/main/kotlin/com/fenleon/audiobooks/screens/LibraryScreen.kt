@@ -1,4 +1,4 @@
-package com.lightphone.audiobooks.screens
+package com.fenleon.audiobooks.screens
 
 import android.Manifest
 import androidx.compose.foundation.background
@@ -20,11 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.audiobooks.AudiobookLibrary
-import com.lightphone.audiobooks.AppLightViewModel
-import com.lightphone.audiobooks.PlayerSession
-import com.lightphone.audiobooks.library.Audiobook
-import com.lightphone.audiobooks.library.LocalBookRepository
+import com.fenleon.audiobooks.AudiobookLibrary
+import com.fenleon.audiobooks.AppLightViewModel
+import com.fenleon.audiobooks.PlayerSession
+import com.fenleon.audiobooks.library.Audiobook
+import com.fenleon.audiobooks.library.LocalBookRepository
 import com.thelightphone.sdk.InitialScreen
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity

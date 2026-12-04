@@ -1,6 +1,6 @@
-package com.lightphone.audiobooks
+package com.fenleon.audiobooks
 
-import com.lightphone.audiobooks.library.LocalBookRepository
+import com.fenleon.audiobooks.library.LocalBookRepository
 import com.thelightphone.sdk.EntryPoint
 import com.thelightphone.sdk.LightEntryPoint
 import com.thelightphone.toolmanager.ClientLeafNode

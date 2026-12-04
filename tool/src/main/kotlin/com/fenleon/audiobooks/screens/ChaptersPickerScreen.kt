@@ -1,4 +1,4 @@
-package com.lightphone.audiobooks.screens
+package com.fenleon.audiobooks.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,14 +22,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
-import com.lightphone.audiobooks.AudiobookLibrary
-import com.lightphone.audiobooks.AppLightViewModel
-import com.lightphone.audiobooks.chapterIndexAt
-import com.lightphone.audiobooks.embeddedChapters
-import com.lightphone.audiobooks.formatTime
-import com.lightphone.audiobooks.library.Audiobook
-import com.lightphone.audiobooks.library.LocalBookRepository
-import com.lightphone.audiobooks.partStartMs
+import com.fenleon.audiobooks.AudiobookLibrary
+import com.fenleon.audiobooks.AppLightViewModel
+import com.fenleon.audiobooks.chapterIndexAt
+import com.fenleon.audiobooks.embeddedChapters
+import com.fenleon.audiobooks.formatTime
+import com.fenleon.audiobooks.library.Audiobook
+import com.fenleon.audiobooks.library.LocalBookRepository
+import com.fenleon.audiobooks.partStartMs
 import com.thelightphone.sdk.LightScreen
 import com.thelightphone.sdk.SealedLightActivity
 import com.thelightphone.sdk.SimpleLightScreen

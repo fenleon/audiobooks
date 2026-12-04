@@ -48,7 +48,7 @@ Play your local-only audiobooks on the Light Phone III, built using the Light SD
 
 ## Building it yourself
 
-Needs JDK 17/21, the Android SDK (API 36), and the Light SDK checked out as a sibling folder at `../light-sdk` (fork: [fenleon/light-sdk](https://github.com/fenleon/light-sdk)).
+Needs JDK 17/21, the Android SDK (API 36), and the Light SDK checked out as a sibling folder at `../light-sdk` (fork: [fenleon/light-sdk](https://github.com/fenleon/light-sdk)). The tool pins **SDK 0.4.1** (`sdkVersion` in `gradle.properties`, mirrored by the `sdk` entry in `gradle/libs.versions.toml`).
 
 ```bash
 ./gradlew :tool:assembleDebug

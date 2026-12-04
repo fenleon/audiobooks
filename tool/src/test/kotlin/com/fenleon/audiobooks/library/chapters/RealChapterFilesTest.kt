@@ -1,6 +1,6 @@
-package com.lightphone.audiobooks.library.chapters
+package com.fenleon.audiobooks.library.chapters
 
-import com.lightphone.audiobooks.library.EmbeddedChapter
+import com.fenleon.audiobooks.library.EmbeddedChapter
 import kotlin.test.assertEquals
 import kotlin.test.Test
 

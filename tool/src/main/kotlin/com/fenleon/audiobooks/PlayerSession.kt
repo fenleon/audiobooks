@@ -1,9 +1,9 @@
-package com.lightphone.audiobooks
+package com.fenleon.audiobooks
 
-import com.lightphone.audiobooks.library.Audiobook
-import com.lightphone.audiobooks.library.LocalBookRepository
-import com.lightphone.audiobooks.screens.LibraryScreen
-import com.lightphone.audiobooks.screens.PlayerScreen
+import com.fenleon.audiobooks.library.Audiobook
+import com.fenleon.audiobooks.library.LocalBookRepository
+import com.fenleon.audiobooks.screens.LibraryScreen
+import com.fenleon.audiobooks.screens.PlayerScreen
 import com.thelightphone.sdk.SimpleLightScreen
 
 /**

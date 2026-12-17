@@ -8,12 +8,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -21,13 +30,19 @@ import androidx.lifecycle.viewModelScope
 import com.fenleon.audiobooks.AudiobookLibrary
 import com.fenleon.audiobooks.AppLightViewModel
 import com.fenleon.audiobooks.PlayerSession
+import com.fenleon.audiobooks.matchesBookQueue
+import com.fenleon.audiobooks.queueIds
 import com.fenleon.audiobooks.chapterIndexAt
 import com.fenleon.audiobooks.chapterLabel
 import com.fenleon.audiobooks.embeddedChapters
 import com.fenleon.audiobooks.formatSpeed
 import com.fenleon.audiobooks.formatTime
+import com.fenleon.audiobooks.formatRemainingListeningTime
+import com.fenleon.audiobooks.formatChapterTimeRemaining
 import com.fenleon.audiobooks.library.Audiobook
 import com.fenleon.audiobooks.library.AudiobookProgressStore
+import com.fenleon.audiobooks.library.BookMetadataStore
+import com.fenleon.audiobooks.library.withEffectiveMetadata
 import com.fenleon.audiobooks.library.EmbeddedChapter
 import com.fenleon.audiobooks.library.PlaybackSettingsStore
 import com.fenleon.audiobooks.partStartMs
@@ -56,13 +71,17 @@ import com.thelightphone.sdk.ui.LightThemeTokens
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTouchableProgressBar
 import com.thelightphone.sdk.ui.lightClickable
+import com.thelightphone.sdk.ui.gridUnitsAsDp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -117,6 +136,7 @@ class PlayerViewModel(
     private var observedHandle: LightAudioPlayer? = null
     private var observationJob: kotlinx.coroutines.Job? = null
     private var autoPlayNext = true
+    private val progressWriteMutex = Mutex()
     private var lastSavedAt = 0L
     /** Wall-clock time of the last pause observed by this VM (0 = none). */
     private var lastPausedAt = 0L
@@ -124,6 +144,7 @@ class PlayerViewModel(
     private var lastChapterPartIndex = -1
     private var lastChapterIndex = -1
     private var pendingSeekMs: Long? = null
+    private var resettingProgress = false
 
     override fun onScreenShow(screen: SimpleLightScreen<Unit>) {
         super.onScreenShow(screen)
@@ -136,29 +157,50 @@ class PlayerViewModel(
             autoPlayNext = withContext(Dispatchers.IO) { PlaybackSettingsStore.autoPlayNext }
             val speed = withContext(Dispatchers.IO) { PlaybackSettingsStore.playbackSpeed }
             _ui.update { it.copy(speed = speed) }
+            if (PlayerSession.monitoredHandle != null && PlayerSession.loadedBookId != book.id) return@launch
             val p = player() ?: return@launch
-            p.speed = speed
-            if (PlayerSession.loadedBookId == book.id && p.currentMediaItemIndex.value >= 0) {
-                // Reopening the tool while this book is loaded on the detached
-                // player reconnects and reuses the live queue — never re-queue.
+            if (ownsQueue(p)) {
+                p.speed = speed
                 adoptLive(p)
-            } else if (p.currentMediaItemIndex.value < 0) {
-                // The detached service died since (idle stop or process death);
-                // the queue it held is gone.
-                PlayerSession.loadedBookId = null
             }
         }
+    }
+
+    private val expectedQueue = book.queueIds()
+
+    private fun ownsQueue(p: LightAudioPlayer): Boolean =
+        playerHandle === p && PlayerSession.loadedBookId == book.id &&
+            matchesBookQueue(expectedQueue, p.queue.value.map { it.id }, p.currentMediaItemIndex.value)
+
+    // SDK readiness only guarantees a connection. Keep the last valid bookmark
+    // in preview until explicit Play if the detached queue disappeared or changed.
+    private fun reconcileQueue(p: LightAudioPlayer) {
+        if (playerHandle !== p) return
+        if (ownsQueue(p)) {
+            observe(p)
+            return
+        }
+        observationJob?.cancel()
+        observedHandle = null
+        if (PlayerSession.loadedBookId == book.id) {
+            PlayerSession.loadedBookId = null
+            PlayerSession.isPlaying = false
+        }
+        pendingSeekMs = null
+        lastPartIndex = -1
+        _ui.update { it.copy(live = false, playing = false) }
     }
 
     /** The detached handle for this screen, created on first need and released
      *  when the screen is popped (releasing does not stop detached playback). */
     private suspend fun player(): LightAudioPlayer? {
+        if (playerHandle == null) playerHandle = PlayerSession.takeMonitoredHandle()
         playerHandle?.let { h ->
             // Upstream SDK: awaitReady() returning true is the reuse gate (the
             // fork's isSessionAlive() command probe is not available here; a
             // dead-binder wedge would surface as the timeout below).
             if (withTimeoutOrNull(READY_TIMEOUT_MS) { h.awaitReady() } == true) {
-                observe(h)
+                reconcileQueue(h)
                 return h
             }
             // The controller connection can die without emitting Unavailable
@@ -174,7 +216,7 @@ class PlayerViewModel(
         }.getOrNull() ?: return null
         playerHandle = p
         return if (withTimeoutOrNull(READY_TIMEOUT_MS) { p.awaitReady() } == true) {
-            observe(p)
+            reconcileQueue(p)
             p
         } else {
             runCatching { p.release() }
@@ -197,24 +239,59 @@ class PlayerViewModel(
         if (observedHandle === p) return
         observedHandle = p
         observationJob?.cancel()
+        var pauseBoundary: Pair<Int, Long>? = null // part index and position within that part
         observationJob = viewModelScope.launch {
             launch {
+                p.queue.collect { if (!ownsQueue(p)) reconcileQueue(p) }
+            }
+            launch {
+                var wasPlaying = false
                 p.isPlaying.collect { playing ->
+                    if (!ownsQueue(p)) return@collect
+                    val justStopped = wasPlaying && !playing
+                    wasPlaying = playing
                     _ui.update { it.copy(playing = playing) }
                     PlayerSession.isPlaying = playing
                     if (!playing && _ui.value.live) {
                         lastPausedAt = System.currentTimeMillis()
-                        saveProgress()
+                        // The SDK publishes its final position after the playing flag.
+                        kotlinx.coroutines.yield()
+                        if (ownsQueue(p) && !p.isPlaying.value && pendingSeekMs == null) {
+                            val index = p.currentMediaItemIndex.value
+                            val boundaryMs = pauseBoundary?.takeIf { it.first == index }?.second
+                            pauseBoundary = null
+                            if (justStopped && boundaryMs == null && !p.playWhenReady.value &&
+                                !resettingProgress && index >= 0 && playerHandle === p &&
+                                PlayerSession.loadedBookId == book.id
+                            ) {
+                                // External pause. Settling replaces this observer, so run
+                                // it in the ViewModel scope like the in-app pause path.
+                                viewModelScope.launch { settlePause(p) }
+                                return@collect
+                            }
+                            if (boundaryMs != null) p.seekTo(boundaryMs)
+                            refreshState(p)
+                            if (boundaryMs != null) {
+                                val start = partStartMs(book, index) + boundaryMs
+                                _ui.update { it.copy(positionMs = start) }
+                            }
+                            saveProgress()
+                        }
                     }
                 }
             }
             launch {
                 p.currentMediaItemIndex.collect { index ->
+                    if (!ownsQueue(p)) {
+                        reconcileQueue(p)
+                        return@collect
+                    }
                     // With Auto-Play off, a queue advance is a chapter boundary:
                     // pause at the new part's start instead of flowing into it.
                     if (index > lastPartIndex && lastPartIndex >= 0 &&
                         _ui.value.playing && !autoPlayNext
                     ) {
+                        pauseBoundary = index to 0L
                         p.pause()
                     }
                     lastPartIndex = index
@@ -223,6 +300,7 @@ class PlayerViewModel(
             }
             launch {
                 p.durationMs.collect { duration ->
+                    if (!ownsQueue(p)) return@collect
                     // A pending seek applies once its target item's duration
                     // resolves (LightAudioPlayer clamps seeks to a known duration).
                     if (duration > 0) {
@@ -236,20 +314,27 @@ class PlayerViewModel(
                 }
             }
             launch {
-                p.positionMs.collect { refreshState(p) }
+                p.positionMs.collect {
+                    if (!ownsQueue(p)) return@collect
+                    refreshState(p)
+                    if (_ui.value.live && p.isPlaying.value && pendingSeekMs == null) {
+                        crossedChapterStart(p)?.let { start ->
+                            pauseBoundary = p.currentMediaItemIndex.value to start
+                            p.pause()
+                        }
+                    }
+                }
             }
             launch {
                 p.error.collect { error ->
                     _ui.update { it.copy(error = error?.let { e -> "${e.kind}: ${e.diagnostic}" }) }
                 }
             }
-            // Time-based work only while playing: embedded-chapter boundary pauses
-            // (Auto-Play off) and progress persistence.
+            // Periodic progress persistence while playing.
             launch {
                 while (isActive) {
                     delay(1000)
                     if (p.isPlaying.value && _ui.value.live) {
-                        checkChapterBoundary(p)
                         if (System.currentTimeMillis() - lastSavedAt >= SAVE_INTERVAL_MS) {
                             saveProgress()
                         }
@@ -260,8 +345,8 @@ class PlayerViewModel(
     }
 
     private fun refreshState(p: LightAudioPlayer) {
-        if (!_ui.value.live) return
-        val index = p.currentMediaItemIndex.value.coerceAtLeast(0)
+        if (!_ui.value.live || !ownsQueue(p) || pendingSeekMs != null) return
+        val index = p.currentMediaItemIndex.value
         _ui.update {
             it.copy(
                 partIndex = index,
@@ -274,7 +359,7 @@ class PlayerViewModel(
     /** Loads this book on the player (replacing whatever was loaded). */
     private suspend fun queueBook(
         p: LightAudioPlayer,
-        positionMs: Long? = null,
+        positionMs: Long = _ui.value.positionMs,
         autoPlay: Boolean,
     ) {
         val references = book.parts.map { it.playbackReference }.filter { it.isNotBlank() }
@@ -296,11 +381,11 @@ class PlayerViewModel(
         // and stop. Only the explicit play path restarts — opening paused at a
         // chapter keeps the exact position.
         val restarted = autoPlay && book.durationMilliseconds > 0 &&
-            (positionMs ?: book.positionMilliseconds) >= book.durationMilliseconds - END_EPSILON_MS
+            positionMs >= book.durationMilliseconds - END_EPSILON_MS
         val target = if (restarted) {
             0L
         } else {
-            (positionMs ?: book.positionMilliseconds).coerceAtLeast(0)
+            positionMs.coerceAtLeast(0)
         }
         val startIndex = locatePart(target).coerceIn(0, items.lastIndex)
         val within = target - partStartMs(book, startIndex)
@@ -319,8 +404,8 @@ class PlayerViewModel(
                 durationMs = book.durationMilliseconds,
             )
         }
-        adoptLive(p)
         pendingSeekMs = within
+        adoptLive(p)
         applyPendingSeek(p)
         if (restarted) {
             // Persist the restart immediately — otherwise the saved end
@@ -328,7 +413,49 @@ class PlayerViewModel(
             // periodic save.
             saveProgress()
         }
-        if (autoPlay) p.play()
+        if (autoPlay) playAndRecord(p)
+    }
+
+    /** Record only actual playback of this book, not opening a preview or rescan. */
+    private suspend fun playAndRecord(p: LightAudioPlayer) {
+        p.play()
+        val started = withTimeoutOrNull(20_000L) {
+            kotlinx.coroutines.flow.combine(p.isPlaying, p.queue) { playing, queue ->
+                playing && queue.map { it.id } == expectedQueue
+            }.first { it }
+        } == true
+        if (started && ownsQueue(p)) {
+            try {
+                withContext(Dispatchers.IO) {
+                    AudiobookProgressStore.recordPlaybackStarted(book)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Audiobooks", "Could not save playback history", e)
+            }
+        }
+    }
+
+    private suspend fun settlePause(p: LightAudioPlayer) {
+        if (p !== playerHandle || p.isPlaying.value || pendingSeekMs != null || resettingProgress) return
+        val index = p.currentMediaItemIndex.value
+        // The detached controller estimates the stop. Read the settled service
+        // position, then publish it to Android and disk at the same millisecond.
+        observationJob?.cancel()
+        p.release()
+        playerHandle = null
+        val paused = player() ?: return
+        if (!ownsQueue(paused) || paused.isPlaying.value || paused.playWhenReady.value ||
+            index < 0 || paused.currentMediaItemIndex.value != index ||
+            PlayerSession.loadedBookId != book.id || pendingSeekMs != null || resettingProgress
+        ) return
+        paused.speed = _ui.value.speed
+        val position = paused.positionMs.value
+        // Unknown durations clamp seeks to zero.
+        if (position in 0 until paused.durationMs.value) paused.seekTo(position)
+        refreshState(paused)
+        saveProgress()
     }
 
     fun togglePlay() {
@@ -337,10 +464,14 @@ class PlayerViewModel(
             hasPlayed.value = true
             if (_ui.value.live && _ui.value.playing) {
                 p.pause()
+                refreshState(p)
+                lastPausedAt = System.currentTimeMillis()
+                saveProgress()
+                settlePause(p)
             } else if (_ui.value.live) {
                 maybeRestartEnded(p)
                 maybeRewindAfterPause(p)
-                p.play()
+                playAndRecord(p)
             } else {
                 // In preview the play button means "play this book" even if
                 // another book is currently playing — never pause the other
@@ -352,16 +483,16 @@ class PlayerViewModel(
 
     fun seekBy(deltaMilliseconds: Long) {
         viewModelScope.launch {
-            val p = player() ?: return@launch
             if (!_ui.value.live) return@launch
+            val p = player() ?: return@launch
             seekToGlobal(p, _ui.value.positionMs + deltaMilliseconds)
         }
     }
 
     fun seekToFraction(fraction: Float) {
         viewModelScope.launch {
-            val p = player() ?: return@launch
             if (!_ui.value.live) return@launch
+            val p = player() ?: return@launch
             val chapter = chapterTime(book, _ui.value)
             val start = chapter?.startMs ?: 0L
             val duration = chapter?.durationMs ?: _ui.value.durationMs
@@ -372,8 +503,8 @@ class PlayerViewModel(
 
     /** Seeks on the book's global timeline, crossing part boundaries. */
     private fun seekToGlobal(p: LightAudioPlayer, targetMs: Long) {
-        val durations = book.parts.map { it.durationMilliseconds.coerceAtLeast(0) }
-        val total = durations.takeIf { it.isNotEmpty() }?.sum() ?: book.durationMilliseconds
+        if (!ownsQueue(p)) return
+        val total = book.durationMilliseconds
         val target = targetMs.coerceIn(0, total.takeIf { it > 0 } ?: Long.MAX_VALUE)
         val part = locatePart(target)
         val current = p.currentMediaItemIndex.value.coerceAtLeast(0)
@@ -432,7 +563,7 @@ class PlayerViewModel(
 
     fun setSpeed(value: Float) {
         _ui.update { it.copy(speed = value) }
-        playerHandle?.speed = value
+        (playerHandle ?: PlayerSession.monitoredHandle)?.speed = value
         viewModelScope.launch {
             withContext(Dispatchers.IO) { PlaybackSettingsStore.playbackSpeed = value }
         }
@@ -456,13 +587,77 @@ class PlayerViewModel(
         seekToGlobal(p, _ui.value.positionMs - REWIND_MS)
     }
 
+    /** Refresh the displayed labels only; do not alter the live audio queue. */
+    fun refreshDisplayedMetadata() {
+        viewModelScope.launch {
+            try {
+                val updated = withContext(Dispatchers.IO) {
+                    book.withEffectiveMetadata(BookMetadataStore.read(book.source, book.id))
+                }
+                _ui.update {
+                    it.copy(
+                        title = updated.title,
+                        author = updated.author.takeIf(String::isNotBlank),
+                    )
+                }
+            } catch (e: Exception) {
+                System.err.println("Audiobooks: unable to refresh edited book labels: ${e.message}")
+            }
+        }
+    }
+
+    /** Pause/reset only this screen's loaded queue; never touch previewed audio. */
+    suspend fun clearBookProgress() {
+        if (PlayerSession.loadedBookId != book.id) {
+            clearStoredProgress(book)
+            return
+        }
+        resettingProgress = true
+        try {
+            val p = player() ?: throw java.io.IOException("Player unavailable for progress reset")
+            if (!ownsQueue(p)) {
+                clearStoredProgress(book)
+                showClearedProgress()
+                return
+            }
+            try {
+                clearLoadedProgress(p, book)
+            } catch (e: QueueResetFailed) {
+                // The reset on disk is final. Never resume or checkpoint this stale handle.
+                observationJob?.cancel()
+                playerHandle = null
+                p.release()
+                _ui.update { it.copy(live = false) }
+                showClearedProgress()
+                throw e
+            }
+            showClearedProgress()
+        } finally {
+            resettingProgress = false
+        }
+    }
+
+    fun showClearedProgress() {
+        pendingSeekMs = null
+        _ui.update { it.copy(positionMs = 0L, partIndex = 0, playing = false) }
+    }
+
     private fun saveProgress() {
-        if (!_ui.value.live) return
+        if (!_ui.value.live || resettingProgress || !ownsQueue(playerHandle ?: return)) return
         lastSavedAt = System.currentTimeMillis()
         val state = _ui.value
+        val generation = AudiobookProgressStore.progressGeneration(book.source, book.id)
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                AudiobookProgressStore.saveLocal(book, state.positionMs, state.durationMs, state.speed)
+            // Preserve snapshot order if a periodic save overlaps the pause correction.
+            progressWriteMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    try {
+                        AudiobookProgressStore.saveLocal(book, state.positionMs, state.durationMs,
+                            state.speed, expectedGeneration = generation)
+                    } catch (e: java.io.IOException) {
+                        android.util.Log.w("Audiobooks", "Could not save playback progress", e)
+                    }
+                }
             }
         }
     }
@@ -483,25 +678,24 @@ class PlayerViewModel(
     private fun chaptersFor(index: Int): List<EmbeddedChapter> =
         book.parts.getOrNull(index)?.chapters.orEmpty()
 
-    private fun checkChapterBoundary(p: LightAudioPlayer) {
-        if (autoPlayNext) return
-        val index = p.currentMediaItemIndex.value.coerceAtLeast(0)
-        if (index != lastChapterPartIndex) {
-            lastChapterPartIndex = index
-            lastChapterIndex = chapterIndexAt(chaptersFor(index), p.positionMs.value)
-        }
+    private fun crossedChapterStart(p: LightAudioPlayer): Long? {
+        val index = p.currentMediaItemIndex.value
         val chapters = chaptersFor(index)
-        if (chapters.isNotEmpty() && lastChapterIndex >= 0) {
-            val current = chapterIndexAt(chapters, p.positionMs.value)
-            if (current > lastChapterIndex) p.pause()
-            lastChapterIndex = current
-        }
+        val current = chapterIndexAt(chapters, p.positionMs.value)
+        val previous = lastChapterIndex
+        val crossed = index == lastChapterPartIndex && previous >= 0 && current > previous
+        lastChapterPartIndex = index
+        lastChapterIndex = if (crossed && !autoPlayNext) previous + 1 else current
+        return if (crossed && !autoPlayNext) chapters[lastChapterIndex].startMs else null
     }
 
     override fun onCleared() {
-        // Releasing the handle only disconnects: detached playback continues in
-        // the SDK's service, and a later screen reconnects to the live queue.
-        playerHandle?.release()
+        observationJob?.cancel()
+        playerHandle?.let { handle ->
+            if (_ui.value.live && ownsQueue(handle)) {
+                PlayerSession.monitor(book, handle)
+            } else handle.release()
+        }
         playerHandle = null
         super.onCleared()
     }
@@ -537,7 +731,11 @@ class PlayerScreen(
     override fun Content() {
         val ui by viewModel.ui.collectAsState()
         val hasPlayed by viewModel.hasPlayed.collectAsState()
+        val failed by AudiobookProgressStore.failedSaves.collectAsState()
+        val saveFailed = AudiobookProgressStore.qualifiedId(book.source, book.id) in failed
         val themeColors by LightThemeController.colors.collectAsState()
+        var speedMenuOpen by remember { mutableStateOf(false) }
+        var speedMenuAnchor by remember { mutableStateOf(IntRect.Zero) }
         val chapters = embeddedChapters(book)
 
         LightTheme(colors = themeColors) {
@@ -548,66 +746,116 @@ class PlayerScreen(
                         .background(LightThemeTokens.colors.background),
                 ) {
                     LightTopBar(
+                        // The Back glyph sits left of its asset center. Balance its ink
+                        // against the smaller native Settings action.
+                        modifier = Modifier.padding(start = 0.25f.gridUnitsAsDp()),
                         leftButton = LightBarButton.LightIcon(
                             icon = LightIcons.BACK,
                             onClick = { goBack() },
                             contentDescription = "Back",
                         ),
-                    )
-                    Box(modifier = Modifier.weight(1f)) {
-                    val embeddedIndex = if (chapters.isNotEmpty()) {
-                        chapterIndexAt(
-                            chapters,
-                            (ui.positionMs - partStartMs(book, ui.partIndex.coerceAtLeast(0))).coerceAtLeast(0),
-                        )
-                    } else {
-                        ui.partIndex
-                    }
-                    PlayerContent(
-                        state = ui,
-                        chapter = chapterTime(book, ui),
-                        showSkips = hasPlayed,
-                        showChapter = ui.partCount > 1 || chapters.size > 1,
-                        chapterIndex = embeddedIndex,
-                        chapterCount = if (chapters.isNotEmpty()) chapters.size else ui.partCount,
-                        themeColors = themeColors,
-                        onBack15 = { viewModel.seekBy(-15_000) },
-                        onForward15 = { viewModel.seekBy(15_000) },
-                        onTogglePlay = { viewModel.togglePlay() },
-                        // Tapping the chapter label opens the same chapters list
-                        // as the bottom-bar button.
-                        onOpenChapters = { openChapters() },
-                        // Seeking a book that isn't loaded would seek whatever
-                        // is playing — preview shows the saved position only.
-                        onSeekFraction = if (ui.live) viewModel::seekToFraction else { _ -> },
-                    )
-                    }
-                LightBottomBar(
-                    modifier = Modifier.navigationBarsPadding(),
-                    items = listOf(
-                        LightBarButton.LightIcon(
+                        rightButton = LightBarButton.LightIcon(
                             icon = LightIcons.SETTINGS,
+                            sizeUnits = 1.75f,
                             onClick = { openSettings() },
                             contentDescription = "Settings",
                         ),
-                        // Speed is a global setting, so it always shows the
-                        // current value and works even while this book is only
-                        // a preview — it never needs the book loaded.
-                        LightBarButton.Text(
-                            text = formatSpeed(ui.speed),
-                            onClick = { openSpeedPicker() },
-                        ),
-                        // Chapters view from the book's own data; a tap from a
-                        // preview loads this book paused at the chosen chapter
-                        // instead of seeking whatever is playing.
-                        if (book.parts.size > 1 || chapters.size > 1) LightBarButton.LightIcon(
-                            icon = LightIcons.LIST,
-                            onClick = { openChapters() },
-                            contentDescription = "Chapters",
-                        ) else null,
-                    ),
-                )
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        val embeddedIndex = if (chapters.isNotEmpty()) {
+                            chapterIndexAt(
+                                chapters,
+                                (ui.positionMs - partStartMs(book, ui.partIndex.coerceAtLeast(0))).coerceAtLeast(0),
+                            )
+                        } else {
+                            ui.partIndex
+                        }
+                        PlayerContent(
+                            state = if (saveFailed && ui.error == null)
+                                ui.copy(error = "Progress not saved. Check storage.") else ui,
+                            chapter = chapterTime(book, ui),
+                            showSkips = hasPlayed,
+                            showChapter = ui.partCount > 1 || chapters.size > 1,
+                            chapterIndex = embeddedIndex,
+                            chapterCount = if (chapters.isNotEmpty()) chapters.size else ui.partCount,
+                            themeColors = themeColors,
+                            onBack15 = { viewModel.seekBy(-15_000) },
+                            onForward15 = { viewModel.seekBy(15_000) },
+                            onTogglePlay = { viewModel.togglePlay() },
+                            // Tapping the chapter label opens the same chapters list
+                            // as the bottom-bar button.
+                            onOpenChapters = { openChapters() },
+                            // Seeking a book that isn't loaded would seek whatever
+                            // is playing — preview shows the saved position only.
+                            onSeekFraction = if (ui.live) viewModel::seekToFraction else { _ -> },
+                        )
+                    }
+                    // The SDK exposes only the whole bar modifier. Keep its native
+                    // height and Chapters slot, measuring the central label itself.
+                    Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+                        LightBottomBar(
+                            items = listOf(
+                                null, null,
+                                if (book.parts.size > 1 || chapters.size > 1) LightBarButton.LightIcon(
+                                    icon = LightIcons.LIST,
+                                    onClick = { openChapters() },
+                                    contentDescription = "Chapters",
+                                ) else null,
+                            ),
+                        )
+                        Box(
+                            modifier = Modifier.align(Alignment.CenterStart)
+                                .padding(start = 1f.gridUnitsAsDp())
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .size(4f.gridUnitsAsDp())
+                                .lightClickable { openBookOptions() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LightIcon(
+                                icon = LightIcons.ELLIPSES,
+                                size = 1.85f,
+                                contentDescription = "More options for ${ui.title}",
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.align(Alignment.Center)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .lightClickable(onClickLabel = "Playback speed") { speedMenuOpen = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            LightText(
+                                text = formatSpeed(ui.speed),
+                                variant = LightTextVariant.Button,
+                                modifier = Modifier.onGloballyPositioned {
+                                    speedMenuAnchor = popupAnchorBounds(it)
+                                },
+                            )
+                        }
+                    }
                 }
+            }
+            if (speedMenuOpen && speedMenuAnchor != IntRect.Zero) {
+                PlaybackSpeedMenu(
+                    anchorBounds = speedMenuAnchor,
+                    selectedSpeed = ui.speed,
+                    onSelect = { speed ->
+                        speedMenuOpen = false
+                        viewModel.setSpeed(speed)
+                    },
+                    onDismiss = { speedMenuOpen = false },
+                )
+            }
+        }
+    }
+
+    private fun openBookOptions() {
+        navigateTo(screenFactory = {
+            BookOptionsScreen(it, book, onClearProgress = { viewModel.clearBookProgress() })
+        }) { result ->
+            when (result) {
+                BookOptionsResult.DetailsSaved -> viewModel.refreshDisplayedMetadata()
+                BookOptionsResult.ClearedProgress -> viewModel.showClearedProgress()
+                BookOptionsResult.MarkedFinished -> Unit
             }
         }
     }
@@ -616,16 +864,8 @@ class PlayerScreen(
         navigateTo(screenFactory = { SettingsScreen(it) })
     }
 
-    /** The chosen speed is returned as the navigation result and applied here,
-     *  so the selection survives the picker screen's teardown. */
-    private fun openSpeedPicker() {
-        navigateTo(screenFactory = { SpeedPickerScreen(it) }) { speed ->
-            viewModel.setSpeed(speed)
-        }
-    }
-
     private fun openChapters() {
-        navigateTo(screenFactory = { ChaptersPickerScreen(it, book) }) { index ->
+        navigateTo(screenFactory = { ChaptersPickerScreen(it, book, viewModel.ui) }) { index ->
             viewModel.jumpToChapter(index)
         }
     }
@@ -656,114 +896,133 @@ private fun PlayerContent(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 1f.gridUnitsAsDp())
+            .padding(bottom = 2.25f.gridUnitsAsDp()),
     ) {
-        // The metadata block takes most of the space above the timeline,
-        // centred between the top bar and the scrubber, so the timeline and
-        // transport sit at a fixed spot no matter how many lines the title and
-        // author use.
-        Column(
-            modifier = Modifier.weight(3f),
-            verticalArrangement = Arrangement.Center,
+        Box(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentAlignment = Alignment.Center,
         ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                LightText(
+                    text = state.title,
+                    variant = LightTextVariant.Heading,
+                    align = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                )
+                state.author?.takeIf { it.isNotBlank() }?.let { author ->
+                    LightText(
+                        text = author,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        variant = LightTextVariant.Copy,
+                        align = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 0.25f.gridUnitsAsDp()),
+                    )
+                }
+                if (showChapter) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
+                            .lightClickable(onClick = onOpenChapters),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        LightText(
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            text = chapterLabel(chapterIndex, chapterCount),
+                            variant = LightTextVariant.Detail,
+                            align = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+        }
+
+        state.error?.let { error ->
             LightText(
-                text = state.title,
-                variant = LightTextVariant.Heading,
+                text = error,
+                variant = LightTextVariant.Fine,
                 align = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+                    .padding(top = 12.dp),
             )
-            state.author?.takeIf { it.isNotBlank() }?.let { author ->
-                LightText(
-                    text = author,
-                    variant = LightTextVariant.Copy,
-                    align = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (showChapter) {
-                LightText(
-                    text = chapterLabel(chapterIndex, chapterCount),
-                    variant = LightTextVariant.Detail,
-                    align = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .lightClickable(onClick = onOpenChapters)
-                        .padding(top = 12.dp),
-                )
-            }
-
-            state.error?.let { error ->
-                LightText(
-                    text = error,
-                    variant = LightTextVariant.Fine,
-                    align = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                )
-            }
         }
 
         LightTouchableProgressBar(
             colors = themeColors,
             progress = progress,
             onValueChange = onSeekFraction,
-            modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
         )
+        // Move only the noninteractive labels into the track’s built-in clearance.
+        val timeOffset = Modifier.offset(y = -0.25f.gridUnitsAsDp())
+        // Chapter timestamps retain their source values. The center estimate
+        // is chapter-scoped; the quieter second line is book-scoped.
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = timeOffset.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            LightText(
-                text = formatTime(position),
-                variant = LightTextVariant.Fine,
-            )
-            LightText(
-                text = formatTime(duration),
-                variant = LightTextVariant.Fine,
-            )
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                LightText(text = formatTime(position), variant = LightTextVariant.Detail)
+            }
+            Box(modifier = Modifier.weight(2f), contentAlignment = Alignment.Center) {
+                LightText(
+                    text = formatRemainingListeningTime(duration, position, state.speed)?.let { "$it left" }.orEmpty(),
+                    variant = LightTextVariant.Fine,
+                    align = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                LightText(text = formatTime(duration), variant = LightTextVariant.Detail)
+            }
         }
+        // An empty native text line reserves the same height at the current font scale.
+        val remainingInBook = if (showChapter) {
+            formatRemainingListeningTime(state.durationMs, state.positionMs, state.speed)
+        } else null
+        LightText(
+            text = remainingInBook?.let { "$it left in book" }.orEmpty(),
+            variant = LightTextVariant.Detail,
+            align = TextAlign.Center,
+            maxLines = 1,
+            modifier = timeOffset.fillMaxWidth().padding(top = 0.25f.gridUnitsAsDp()),
+        )
 
-        // The transport floats in the space below the timeline, centred
-        // between the time row and the bottom bar.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(2f),
-            contentAlignment = Alignment.Center,
-        ) {
-            // Skip controls are hidden until this book has been played once in this
-            // session; after that they stay visible, paused or not.
-            if (showSkips) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TransportButton(LightIcons.SKIP_BACKWARD_FIFTEEN, "Back 15", onBack15)
-                    TransportButton(
-                        if (state.playing) LightIcons.PAUSE else LightIcons.PLAY,
-                        if (state.playing) "Pause" else "Play",
-                        onTogglePlay,
-                    )
-                    TransportButton(LightIcons.SKIP_FORWARD_FIFTEEN, "Forward 15", onForward15)
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TransportButton(LightIcons.PLAY, "Play", onTogglePlay)
-                }
+        val transportGap = 1.25f
+        // Skip controls are hidden until this book has been played once in this
+        // session; after that they stay visible, paused or not.
+        if (showSkips) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = transportGap.gridUnitsAsDp()),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TransportButton(LightIcons.SKIP_BACKWARD_FIFTEEN, "Back 15", onBack15)
+                TransportButton(
+                    if (state.playing) LightIcons.PAUSE else LightIcons.PLAY,
+                    if (state.playing) "Pause" else "Play",
+                    onTogglePlay,
+                )
+                TransportButton(LightIcons.SKIP_FORWARD_FIFTEEN, "Forward 15", onForward15)
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = transportGap.gridUnitsAsDp()),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TransportButton(LightIcons.PLAY, "Play", onTogglePlay)
             }
         }
     }
@@ -775,12 +1034,13 @@ private fun TransportButton(
     description: String,
     onClick: () -> Unit,
 ) {
-    LightIcon(
-        icon = icon,
-        size = 3f,
-        modifier = Modifier.lightClickable(onClick = onClick),
-        contentDescription = description,
-    )
+    Box(
+        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .lightClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        LightIcon(icon = icon, size = 3f, contentDescription = description)
+    }
 }
 
 /** The current chapter's start, duration, and position within it. */

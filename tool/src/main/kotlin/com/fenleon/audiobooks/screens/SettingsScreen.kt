@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +32,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
+import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.lightClickable
@@ -92,13 +94,14 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                             contentDescription = "Back to Library",
                         ),
                         center = LightTopBarCenter.Text("Settings"),
+                        modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .lightClickable { viewModel.toggleAutoPlayNext() }
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                            .heightIn(min = 48.dp).padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
                         verticalAlignment = Alignment.Top,
                     ) {
                         // Toggle sits immediately left of its action label,
@@ -128,7 +131,7 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         Column {
                             LightText(
                                 text = "Auto-Play",
-                                variant = LightTextVariant.Heading,
+                                variant = LightTextVariant.Copy,
                             )
                             LightText(
                                 text = "next chapter",
@@ -138,12 +141,12 @@ class SettingsScreen(sealedActivity: SealedLightActivity) :
                         }
                     }
                     LightText(
-                        text = "Scan Library Now",
-                        variant = LightTextVariant.Heading,
+                        text = "Sync Library",
+                        variant = LightTextVariant.Copy,
                         modifier = Modifier
                             .fillMaxWidth()
                             .lightClickable { openScanProgress() }
-                            .padding(horizontal = 24.dp, vertical = 14.dp),
+                            .heightIn(min = 48.dp).padding(horizontal = 1f.gridUnitsAsDp(), vertical = 0.75f.gridUnitsAsDp()),
                     )
                 }
             }

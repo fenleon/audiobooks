@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -21,12 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.viewModelScope
 import com.fenleon.audiobooks.AudiobookLibrary
 import com.fenleon.audiobooks.AppLightViewModel
 import com.fenleon.audiobooks.chapterIndexAt
 import com.fenleon.audiobooks.embeddedChapters
 import com.fenleon.audiobooks.formatTime
+import com.fenleon.audiobooks.formatRemainingListeningTime
+import com.fenleon.audiobooks.formatSpeed
 import com.fenleon.audiobooks.library.Audiobook
 import com.fenleon.audiobooks.library.LocalBookRepository
 import com.fenleon.audiobooks.partStartMs
@@ -41,10 +45,12 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
+import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -88,6 +94,7 @@ class ChaptersPickerViewModel(
 class ChaptersPickerScreen(
     sealedActivity: SealedLightActivity,
     private val book: Audiobook,
+    private val playerState: StateFlow<PlayerUiState>,
 ) : LightScreen<Int, ChaptersPickerViewModel>(sealedActivity) {
 
     override val viewModelClass: Class<ChaptersPickerViewModel>
@@ -101,6 +108,7 @@ class ChaptersPickerScreen(
     @Composable
     override fun Content() {
         val currentIndex by viewModel.currentIndex.collectAsState()
+        val playback by playerState.collectAsState()
         val themeColors by LightThemeController.colors.collectAsState()
         val chapters = embeddedChapters(book)
         // Opens with the current chapter at the top of the viewport: each row
@@ -129,6 +137,25 @@ class ChaptersPickerScreen(
                         ),
                         center = LightTopBarCenter.Text("Chapters"),
                     )
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 1f.gridUnitsAsDp(), end = 1f.gridUnitsAsDp(), top = 1f.gridUnitsAsDp(), bottom = 0.75f.gridUnitsAsDp()),
+                    ) {
+                        LightText(
+                            text = playback.title,
+                            variant = LightTextVariant.Subheading,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        formatRemainingListeningTime(playback.durationMs, playback.positionMs, playback.speed)
+                            ?.let { remaining ->
+                                LightText(
+                                    text = "$remaining left (${formatSpeed(playback.speed)})",
+                                    variant = LightTextVariant.Detail,
+                                    modifier = Modifier.padding(top = 0.25f.gridUnitsAsDp()),
+                                )
+                            }
+                    }
                     LightScrollView(scrollState = scrollState) {
                     // Embedded chapters (single-file books) list the file's own
                     // chapters; folder books list their parts. Both return the
@@ -181,13 +208,12 @@ private fun ChapterRow(
             // Left margin only: the scroll view already reserves the right
             // gutter, so a symmetric padding would double-inset the row and
             // leave the duration floating off the right edge.
-            .padding(start = 24.dp, top = 14.dp, bottom = 14.dp),
+            .heightIn(min = 48.dp).padding(start = 1f.gridUnitsAsDp(), top = 0.75f.gridUnitsAsDp(), bottom = 0.75f.gridUnitsAsDp()),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LightText(
+        SelectionEmphasisText(
             text = title,
-            variant = LightTextVariant.Copy,
-            underline = isCurrent,
+            selected = isCurrent,
             modifier = Modifier.weight(1f),
         )
         if (durationMs > 0) {

@@ -1,6 +1,9 @@
 package com.fenleon.audiobooks
 
 import com.fenleon.audiobooks.library.AudiobookProgressStore
+import com.fenleon.audiobooks.library.BookMetadataStore
+import com.fenleon.audiobooks.library.LibrarySortPreferenceStore
+import com.fenleon.audiobooks.library.LibraryDiscoveryStore
 import com.fenleon.audiobooks.library.LocalBookRepository
 import com.fenleon.audiobooks.library.PlaybackSettingsStore
 import java.io.File
@@ -23,6 +26,9 @@ object AudiobookLibrary {
             if (initialized) return
             PlaybackSettingsStore.init(filesDir)
             AudiobookProgressStore.init(filesDir)
+            BookMetadataStore.init(filesDir)
+            LibrarySortPreferenceStore.init(filesDir)
+            LibraryDiscoveryStore.init(filesDir)
             LocalBookRepository.init(filesDir)
             initialized = true
         }

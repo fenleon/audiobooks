@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -27,6 +28,7 @@ import com.thelightphone.sdk.ui.LightTextVariant
 import com.thelightphone.sdk.ui.LightTheme
 import com.thelightphone.sdk.ui.LightThemeController
 import com.thelightphone.sdk.ui.LightThemeTokens
+import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.LightTopBar
 import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.lightClickable
@@ -35,9 +37,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal val playbackSpeedOptions: List<Float> =
+    listOf(0.5f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+
 class SpeedPickerViewModel : AppLightViewModel<Float>() {
 
-    val speeds = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val speeds = playbackSpeedOptions
     val current = MutableStateFlow(1.0f)
 
     override fun onScreenShow(screen: SimpleLightScreen<Float>) {
@@ -83,19 +88,19 @@ class SpeedPickerScreen(sealedActivity: SealedLightActivity) :
                             contentDescription = "Back",
                         ),
                         center = LightTopBarCenter.Text("Playback Speed"),
+                        modifier = Modifier.padding(bottom = 1f.gridUnitsAsDp()),
                     )
                     LightScrollView {
                     viewModel.speeds.forEach { speed ->
                         LightText(
                             text = formatSpeed(speed),
-                            // Heading = the settings row size; matches the
-                            // podcast player's speed panel text.
-                            variant = LightTextVariant.Heading,
+                            // Standard LightOS menu option typography.
+                            variant = LightTextVariant.Copy,
                             underline = speed == current,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .lightClickable { goBack(speed) }
-                                .padding(horizontal = 24.dp, vertical = 16.dp),
+                                .heightIn(min = 48.dp).padding(start = 1f.gridUnitsAsDp(), top = 0.75f.gridUnitsAsDp(), bottom = 0.75f.gridUnitsAsDp()),
                         )
                     }
                 }

@@ -20,33 +20,48 @@ object Mp4ChapterParser {
 
     /** Returns the file's embedded chapters, or empty when the stream has no parseable chpl box. */
     fun parse(input: InputStream, fileDurationMs: Long): List<EmbeddedChapter> {
-        val chpl = findChpl(input) ?: return emptyList()
+        val chpl = movieBox(input)?.let { findChild(it, "udta") }?.let { findChild(it, "chpl") } ?: return emptyList()
         return parseChpl(chpl, fileDurationMs)
     }
 
-    /** Walks top-level atoms (skipping payloads) and returns the chpl box's payload, if any. */
-    private fun findChpl(input: InputStream): ByteArray? {
+    /** Whole presentation duration from moov/mvhd, independent of tracks and chapters. */
+    fun movieDurationMs(input: InputStream): Long? {
+        val header = movieBox(input)?.let { findChild(it, "mvhd") } ?: return null
+        val version = header.firstOrNull()?.toInt()
+        val scaleOffset = when (version) {
+            0 -> 12
+            1 -> 20
+            else -> return null
+        }
+        if (header.size < scaleOffset + if (version == 0) 8 else 12) return null
+        val scale = be32(header, scaleOffset)
+        val ticks = if (version == 0) be32(header, 16) else be64(header, 24)
+        if (scale == 0L || ticks <= 0 || (version == 0 && ticks == 0xffffffffL)) return null
+        val seconds = ticks / scale
+        val fraction = ticks % scale * 1000 / scale
+        if (seconds > (Long.MAX_VALUE - fraction) / 1000) return null
+        return (seconds * 1000 + fraction).takeIf { it > 0 }
+    }
+
+    private fun movieBox(input: InputStream): ByteArray? {
         while (true) {
             val header = readFully(input, 8) ?: return null
             if (header.size < 8) return null
             var size = be32(header, 0)
             val type = String(header, 4, 4, Charsets.ISO_8859_1)
             if (size == 0L) return null // extends to EOF — no further atoms
+            val headerSize = if (size == 1L) 16 else 8
             if (size == 1L) {
                 // 64-bit largesize follows the type.
                 val large = readFully(input, 8) ?: return null
                 if (large.size < 8) return null
                 size = be64(large, 0)
             }
-            if (size < 8) return null
-            val payloadSize = size - 8
+            if (size < headerSize) return null
+            val payloadSize = size - headerSize
             if (type == "moov") {
                 if (payloadSize > MAX_BOX_BYTES) return null
-                val moov = readFully(input, payloadSize.toInt()) ?: return null
-                findChild(moov, "udta")?.let { udta ->
-                    findChild(udta, "chpl")?.let { return it }
-                }
-                continue // moov payload already consumed — do not skip it again
+                return readFully(input, payloadSize.toInt())?.takeIf { it.size.toLong() == payloadSize }
             }
             if (!skipFully(input, payloadSize)) return null
         }

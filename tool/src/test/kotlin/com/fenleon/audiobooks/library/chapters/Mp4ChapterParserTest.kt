@@ -59,6 +59,18 @@ class Mp4ChapterParserTest {
         assertEquals(emptyList<EmbeddedChapter>(), Mp4ChapterParser.parse(ByteArrayInputStream("not an mp4".toByteArray()), 0))
     }
 
+    @Test fun movieDurationUsesMovieTimescaleForBothHeaderVersions() {
+        fun duration(header: ByteArray) = Mp4ChapterParser.movieDurationMs(
+            (atom("mdat", ByteArray(51)) + atom("moov", atom("mvhd", header))).inputStream())
+        val v0 = ByteArray(12) + be32(1000)
+        assertEquals(36_364_422L, duration(v0 + be32(36_364_422)))
+        val v1 = byteArrayOf(1) + ByteArray(19) + be32(48_000)
+        assertEquals(100_000_000L, duration(v1 + be64(4_800_000_000L)))
+        assertEquals(null, duration(v0 + be32(-1)))
+        assertEquals(null, duration(ByteArray(16) + be32(123)))
+        assertEquals(null, duration(v1 + byteArrayOf(1)))
+    }
+
     // --- fixture builders ---
 
     private val ftyp: ByteArray = atom("ftyp", "M4B ".toByteArray(Charsets.ISO_8859_1))

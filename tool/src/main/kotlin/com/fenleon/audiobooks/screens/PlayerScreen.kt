@@ -41,6 +41,7 @@ import com.thelightphone.sdk.audio.LightAudio
 import com.thelightphone.sdk.audio.LightAudioItem
 import com.thelightphone.sdk.audio.LightAudioPlayback
 import com.thelightphone.sdk.audio.LightAudioPlayer
+import com.thelightphone.sdk.audio.LightAudioPlayerAvailability
 import com.thelightphone.sdk.audio.LightAudioSource
 import com.thelightphone.sdk.audio.LightAudioUsage
 import com.thelightphone.sdk.audio.LightMediaMetadata
@@ -165,7 +166,7 @@ class PlayerViewModel(
             // detached controller (the handle stays Ready and every command is
             // dropped), so reconnect rather than trust the old handle.
             PlayerSession.handleStale = false
-            playerHandle?.let { PlayerSession.releaseHandle(it) }
+            dropHandle(playerHandle)
             playerHandle = null
         }
         playerHandle?.let { h ->
@@ -174,16 +175,15 @@ class PlayerViewModel(
                 return@withLock h
             }
             // Released, refused, or never connected: drop and rebuild.
-            PlayerSession.releaseHandle(h)
+            dropHandle(h)
             playerHandle = null
         }
         // One silent retry: a slow service start (busy phone, cold start) is
-        // usually fine a moment later, so only a second failure is shown.
+        // usually fine a moment later; if both fail the next tap tries again.
         repeat(CONNECT_ATTEMPTS) { attempt ->
             connect()?.let { return@withLock it }
             if (attempt < CONNECT_ATTEMPTS - 1) delay(CONNECT_RETRY_DELAY_MS)
         }
-        showPlayerUnavailable()
         null
     }
 
@@ -209,17 +209,17 @@ class PlayerViewModel(
             return p
         }
         Log.w(TAG, "Detached player did not connect within ${READY_TIMEOUT_MS}ms")
-        PlayerSession.releaseHandle(p)
+        dropHandle(p)
         playerHandle = null
         return null
     }
 
-    /** Says so on screen instead of leaving every control silently dead. A
-     *  later successful connection clears it (the error flow starts at null). */
-    private fun showPlayerUnavailable() {
-        _ui.update {
-            it.copy(error = "Couldn't connect to the player. Try again, or report this if it keeps happening.")
-        }
+    /** Releases [handle] and stops observing it. */
+    private fun dropHandle(handle: LightAudioPlayer?) {
+        handle?.let { PlayerSession.releaseHandle(it) }
+        observationJob?.cancel()
+        observationJob = null
+        observedHandle = null
     }
 
     private fun adoptLive(p: LightAudioPlayer) {
@@ -280,6 +280,22 @@ class PlayerViewModel(
             launch {
                 p.error.collect { error ->
                     _ui.update { it.copy(error = error?.let { e -> "${e.kind}: ${e.diagnostic}" }) }
+                }
+            }
+            // A released handle keeps its last isPlaying/position values, so
+            // stop observing it (an old leaked view model included) or its
+            // loop would keep saving the frozen position.
+            launch {
+                p.availability.collect { availability ->
+                    if (availability == LightAudioPlayerAvailability.Released ||
+                        availability == LightAudioPlayerAvailability.Refused
+                    ) {
+                        if (observedHandle === p) {
+                            observationJob?.cancel()
+                            observationJob = null
+                            observedHandle = null
+                        }
+                    }
                 }
             }
             // Time-based work only while playing: embedded-chapter boundary pauses
@@ -540,7 +556,7 @@ class PlayerViewModel(
     override fun onCleared() {
         // Releasing the handle only disconnects: detached playback continues in
         // the SDK's service, and a later screen reconnects to the live queue.
-        playerHandle?.let { PlayerSession.releaseHandle(it) }
+        dropHandle(playerHandle)
         playerHandle = null
         super.onCleared()
     }

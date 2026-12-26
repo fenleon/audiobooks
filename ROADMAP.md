@@ -24,7 +24,7 @@ Status legend: **Have** (already in Audiobooks) · **Priority** (worth building 
 | Playback speed | ✅ | ✅ 0.5x–2x, global | **Have** |
 | Auto-rewind after pause | ✅ | ✅ 15 s after a >5-min pause, baked in | **Have** (2026-08-17) |
 | More formats (M4A/OGG/OPUS…) | ✅ M4B, MP3, M4A, OGG, OGA, OPUS | `.mp3`, `.m4b`, `.m4a`, `.aac`, `.ogg`, `.oga`, `.opus`, `.flac`, `.wav` | **Have** (2026-08-17) |
-| Sleep timer with fade-out | ✅ | ❌ | **Won't-do** (cut; fade-out technique kept as a learning) |
+| Sleep timer | ✅ | ✅ 5/15/30/60 min, plain pause | **Have** (2026-12-26; fade-out not done) |
 | Bookmarks | ✅ bookmark management screen | ❌ | **Won't-do** (paused position already persists — a bookmark UI would duplicate it) |
 | Volume boost | ✅ | ❌ | **Won't-do** (cut) |
 | Silence skipping | ✅ | ❌ | **Won't-do** (cut — heaviest item, risks sounding glitchy) |
@@ -56,7 +56,7 @@ Both 2026-08-17 priorities landed the same day — details in WORKLOG 2026-08-17
 
 ## Won't-do (deliberate)
 
-- **Sleep timer** — cut by user 2026-08-17. If it ever returns, Voice's fade-out pause is the technique to use (see Learnings).
+- **Sleep timer fade-out** — timer landed 2026-12-26 as a plain pause; Voice's fade-out ramp (see Learnings) is the technique to use if the ending should sound softer.
 - **Bookmarks** — paused position already persists per book; a bookmark list would add a screen the story doesn't need.
 - **Volume boost** — cut. Also blocked unless the SDK player exposes gain.
 - **Silence skipping** — cut. Heaviest item (audio analysis) for the least calm-per-code.
@@ -70,7 +70,7 @@ Both 2026-08-17 priorities landed the same day — details in WORKLOG 2026-08-17
 
 ## Learnings from Voice
 
-1. **Fade-out pause.** Voice's sleep timer ends with an exponential volume ramp over the final ~1–2 s, then pause — the detail that makes the stop feel calm instead of abrupt. No sleep timer right now, but this is the technique to use if one is ever added (or for any future timed stop).
+1. **Fade-out pause.** Voice's sleep timer ends with an exponential volume ramp over the final ~1–2 s, then pause — the detail that makes the stop feel calm instead of abrupt. A plain sleep timer landed 2026-12-26; this is the technique to use if its ending should sound softer.
 2. **Platform codecs, not bundled codecs.** Voice's whole format story is "whatever Android decodes natively". No ffmpeg, no giant decoder dep — exactly the dependency posture this workspace wants. Our gap is only the allowlist in the scanner.
 3. **Robust scanning matters more than clever scanning.** Voice skips corrupted/unplayable files instead of failing or spamming the library. We already have incremental scans; the takeaway is to keep single-file failure contained (already the pattern — just don't let one bad file block a folder).
 4. **Minimalism is a shield, not a constraint.** Voice's FAQ literally answers "why isn't feature X in the app" with "only essential settings/UI". Every feature we're tempted to add should survive that question. The matrix above is filtered through it.

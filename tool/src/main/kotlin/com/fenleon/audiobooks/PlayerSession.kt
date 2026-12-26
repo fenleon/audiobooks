@@ -5,7 +5,21 @@ import com.fenleon.audiobooks.library.LocalBookRepository
 import com.fenleon.audiobooks.screens.LibraryScreen
 import com.fenleon.audiobooks.screens.PlayerScreen
 import com.thelightphone.sdk.SimpleLightScreen
+import com.thelightphone.sdk.audio.LightAudio
+import com.thelightphone.sdk.audio.LightAudioPlayback
 import com.thelightphone.sdk.audio.LightAudioPlayer
+import com.thelightphone.sdk.audio.LightAudioUsage
+import com.thelightphone.sdk.audio.LightPlayerSpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Process-level record of what the tool's detached player is doing, surviving
@@ -45,10 +59,57 @@ object PlayerSession {
      */
     var handleStale: Boolean = false
 
+    /** Active sleep timer in minutes, or null when off. */
+    private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
+    val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
+
+    private var sleepTimerJob: Job? = null
+    private var audio: LightAudio? = null
+    private val timerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     /** Releases [handle] (disconnects only; detached playback continues). */
     fun releaseHandle(handle: LightAudioPlayer) {
         runCatching { handle.release() }
         if (activeHandle === handle) activeHandle = null
+    }
+
+    /** Starts a sleep timer for [minutes], or cancels it when null. [audio]
+     *  lets the timer connect its own handle if the Player screen is gone. */
+    fun setSleepTimer(minutes: Int?, audio: LightAudio? = null) {
+        if (audio != null) this.audio = audio
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _sleepTimerMinutes.value = minutes
+        if (minutes == null) return
+        sleepTimerJob = timerScope.launch {
+            delay(minutes * 60_000L)
+            pauseForSleepTimer()
+            _sleepTimerMinutes.value = null
+        }
+    }
+
+    private suspend fun pauseForSleepTimer() {
+        val direct = activeHandle?.takeIf { !handleStale }
+        if (direct != null) {
+            runCatching { direct.pause() }
+        } else {
+            // Backgrounded or Player popped: a fresh handle reconnects to the
+            // live session (a stale one may silently drop the pause command).
+            activeHandle?.let { releaseHandle(it) }
+            val factory = audio ?: return
+            val p = runCatching {
+                factory.newPlayer(
+                    LightPlayerSpec(usage = LightAudioUsage.Speech, playback = LightAudioPlayback.Detached),
+                )
+            }.getOrNull() ?: return
+            activeHandle = p
+            if (runCatching { withTimeoutOrNull(3_000L) { p.awaitReady() } }.getOrNull() == true) {
+                runCatching { p.pause() }
+                delay(200L)
+            }
+            releaseHandle(p)
+        }
+        isPlaying = false
     }
 }
 

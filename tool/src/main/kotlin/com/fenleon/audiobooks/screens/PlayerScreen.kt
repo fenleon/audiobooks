@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,6 +23,7 @@ import androidx.lifecycle.viewModelScope
 import com.fenleon.audiobooks.AudiobookLibrary
 import com.fenleon.audiobooks.AppLightViewModel
 import com.fenleon.audiobooks.PlayerSession
+import com.fenleon.audiobooks.R
 import com.fenleon.audiobooks.chapterIndexAt
 import com.fenleon.audiobooks.chapterLabel
 import com.fenleon.audiobooks.embeddedChapters
@@ -493,6 +495,10 @@ class PlayerViewModel(
         }
     }
 
+    fun setSleepTimer(minutes: Int?) {
+        PlayerSession.setSleepTimer(minutes, audio)
+    }
+
     private fun maybeRestartEnded(p: LightAudioPlayer) {
         // An ended book restarts from the beginning, like the old player did.
         if (!p.isPlaying.value && p.durationMs.value > 0 &&
@@ -596,6 +602,7 @@ class PlayerScreen(
     override fun Content() {
         val ui by viewModel.ui.collectAsState()
         val hasPlayed by viewModel.hasPlayed.collectAsState()
+        val sleepTimerMinutes by PlayerSession.sleepTimerMinutes.collectAsState()
         val themeColors by LightThemeController.colors.collectAsState()
         val chapters = embeddedChapters(book)
 
@@ -644,10 +651,16 @@ class PlayerScreen(
                 LightBottomBar(
                     modifier = Modifier.navigationBarsPadding(),
                     items = listOf(
-                        LightBarButton.LightIcon(
-                            icon = LightIcons.SETTINGS,
-                            onClick = { openSettings() },
-                            contentDescription = "Settings",
+                        LightBarButton.Icon(
+                            painter = painterResource(
+                                if (sleepTimerMinutes != null) {
+                                    R.drawable.ic_sleep_moon_active
+                                } else {
+                                    R.drawable.ic_sleep_moon
+                                },
+                            ),
+                            onClick = { openSleepTimer() },
+                            contentDescription = "Sleep timer",
                         ),
                         // Speed is a global setting, so it always shows the
                         // current value and works even while this book is only
@@ -671,8 +684,10 @@ class PlayerScreen(
         }
     }
 
-    private fun openSettings() {
-        navigateTo(screenFactory = { SettingsScreen(it) })
+    private fun openSleepTimer() {
+        navigateTo(screenFactory = { SleepTimerScreen(it) }) { minutes ->
+            viewModel.setSleepTimer(if (minutes == 0) null else minutes)
+        }
     }
 
     /** The chosen speed is returned as the navigation result and applied here,

@@ -1,8 +1,8 @@
 [tool]
 id = "com.fenleon.audiobooks"
 label = "Audiobooks"
-versionCode = 34
-versionName = "0.10.1"
+versionCode = 35
+versionName = "0.10.2"
 permissions = ["android.permission.READ_MEDIA_AUDIO", "android.permission.POST_NOTIFICATIONS"]
 capabilities = ["detached-audio", "tool-manager-provider"]
 # Tool Library line: binds Light's own platform service (com.lightos). The
